@@ -67,7 +67,7 @@ Kurulum paketi, eklenti ya da kütüphane yoktur. Tek bir JavaScript dosyasını
 
 ## Özellikler
 
-| | |
+| Özellik | Açıklama |
 |---|---|
 | **Üç çalışma modu** | Normal, Auto ve SeekPlan. Mod, video oynarken de değiştirilebilir. |
 | **Arka planda çalışma** | Pencere küçültülse ya da arkada kalsa bile video ve slaytlar ilerler. |

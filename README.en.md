@@ -65,7 +65,7 @@ There is no installer, extension or library. You save one JavaScript file in Chr
 
 ## Features
 
-| | |
+| Feature | Description |
 |---|---|
 | **Three modes** | Normal, Auto and SeekPlan. You can switch while a video is playing. |
 | **Works in the background** | Videos and slides keep going when the window is minimised or covered. |
