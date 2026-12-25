@@ -69,6 +69,7 @@ There is no installer, extension or library. You save one JavaScript file in Chr
 |---|---|
 | **Three modes** | Normal, Auto and SeekPlan. You can switch while a video is playing. |
 | **Works in the background** | Videos and slides keep going when the window is minimised or covered. |
+| **Keeps the session open** | Clicks "Kaldığın Yerden Devam Et" (continue where you left off) on the inactivity warning of the SCORM player. Not after STOP. |
 | **Tracks the minimum time** | Reads it from the course page, shows it in a second bar, and does not close the course before it is over. |
 | **Finds its way through slides** | Clicks menu entries and the start, continue and next buttons in order. |
 | **Question alert** | Stops at a question, and the "Soruyu Al" button blinks. |
@@ -121,6 +122,7 @@ The panel is partly in Turkish.
 | **Data** | Where a collected question is written |
 | **Soruyu Al / Kopyala** | Get the question / copy it to the clipboard |
 | **START / STOP** | Starts and stops the program |
+| **i** | Opens the info window: a table of the current state and the page's network requests |
 | **− / ×** | Folds and closes the panel |
 
 Drag the panel by its title bar to move it.
@@ -225,7 +227,9 @@ flowchart TD
 - **Nested pages:** SCORM content runs in nested `iframe`s. The program searches every inner page it can access.
 - **Slide completion:** A slide counts as complete when its "next" button is unlocked or the ticks in its menu appear.
 - **Rejected jumps:** If a slide does not accept a jump, its video plays again from the start without jumps.
+- **Stalled videos:** A video that plays but neither moves nor downloads for 8 seconds is loaded again from that point, or from a little earlier if that does not help.
 - **Isolated look:** The page's own styles do not affect the panel.
+- **Packet viewer:** Shows the `fetch`, `XMLHttpRequest` and `sendBeacon` requests made after the snippet starts, and keeps the last 200 in memory. It is read-only and does not change requests. Form submissions and WebSockets are not shown. The contents may include session data, so check them before sharing.
 - **Privacy:** The program sends no data to any server and stores nothing.
 
 </details>
@@ -234,7 +238,7 @@ flowchart TD
 
 - It does not answer questions or start exams.
 - It does not get around the time check of the LMS.
-- It does not respond to the inactivity warning of the LMS. Look at the window now and then during long waits.
+- It responds to the inactivity warning only in the SCORM player.
 - It recognises buttons by their Turkish labels. You may have to move on by hand in courses in other languages.
 - It was written for the page structure of one particular LMS. It may not work on platforms built differently, and may need an update if the LMS changes its interface.
 

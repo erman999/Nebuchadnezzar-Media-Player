@@ -86,6 +86,19 @@ sheet.replaceSync(`
   .ext-panel.ext-has-question .ext-btn-question { animation: none; background: #ffd166; color: #1f1600; }
   .ext-panel.ext-has-question.ext-folded .ext-light { animation: none; }
 }
+
+.ext-panel .ext-info { position: fixed; left: 10px; bottom: 10px; display: flex; flex-direction: column; width: min(760px, calc(100vw - 20px)); max-height: 75vh; background: #06120a; border: 1px solid #2f7a44; box-shadow: 0 12px 32px #0008; font-size: 12px; user-select: text; }
+.ext-panel .ext-info-header { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--line); }
+.ext-panel .ext-info-body { display: grid; gap: 12px; padding: 12px; overflow-y: auto; }
+.ext-panel .ext-info table { width: 100%; border-collapse: collapse; table-layout: fixed; font: inherit; color: inherit; }
+.ext-panel .ext-info :is(th, td) { padding: 3px 6px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.ext-panel .ext-info th { color: var(--soft); font-weight: normal; }
+.ext-panel #ext-info-state th { width: 170px; }
+.ext-panel .ext-info-list { max-height: 220px; overflow-y: auto; }
+.ext-panel .ext-info-list th:not(:last-child) { width: 84px; }
+.ext-panel .ext-info-list button { width: 100%; padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+.ext-panel .ext-info-list tr.ext-selected { background: var(--track); }
+.ext-panel .ext-info pre { max-height: 180px; margin: 4px 0 0; padding: 8px; overflow: auto; background: var(--field); border: 1px solid var(--line); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text !important; }
 `);
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 
@@ -95,6 +108,7 @@ class extPanel {
 
   session = 0;
   isFinished = false; // Everything has been watched, only closing is left
+  isStopped = false; // By the STOP button
   planRun = 0;
 
   constructor() {
@@ -131,9 +145,12 @@ class extPanel {
     this.detachedMedia = new Set();
     this.watchedPrototypes = new WeakSet();
     this.frameClocks = new Map(); // Window of the content -> its pending animation frames
+    this.packets = []; // Network requests of the page, for the info window
+    this.watchedNetworks = new WeakSet();
     this.timers = new Map();
     this.startTimerWorker();
     this.minimum = this.readMinimumTime();
+    if (!this.minimum) this.reportMinimumTime();
     this.resetScorm();
 
     this.createPanel();
@@ -151,6 +168,7 @@ class extPanel {
         <div class="ext-header">
           <div class="ext-light"></div>
           <div class="ext-heading">Nebuchadnezzar</div>
+          <button type="button" id="ext-info-toggle" class="ext-icon" title="Bilgi" aria-expanded="false">i</button>
           <button type="button" id="ext-fold" class="ext-icon" title="Küçült">&minus;</button>
           <button type="button" id="ext-close" class="ext-icon" title="Kapat">&times;</button>
         </div>
@@ -197,6 +215,27 @@ class extPanel {
         <div class="ext-footer ext-buttons">
           <button type="button" class="ext-btn-stop">&#9632; STOP</button>
           <button type="button" class="ext-btn-start">&#9658; START</button>
+        </div>
+
+        <div class="ext-info" role="region" aria-label="Bilgi" hidden>
+          <div class="ext-info-header">
+            <div class="ext-heading">Bilgi</div>
+            <button type="button" id="ext-info-clear">Paketleri temizle</button>
+            <button type="button" id="ext-info-close" class="ext-icon" title="Kapat">&times;</button>
+          </div>
+          <div class="ext-info-body">
+            <table id="ext-info-state"><tbody></tbody></table>
+            <div class="ext-info-list">
+              <table>
+                <thead><tr><th>Saat</th><th>Yöntem</th><th>Sonuç</th><th>Süre</th><th>Adres</th></tr></thead>
+                <tbody id="ext-info-packets"></tbody>
+              </table>
+            </div>
+            <div id="ext-info-detail" hidden>
+              <div class="ext-label">Giden</div><pre id="ext-info-sent"></pre>
+              <div class="ext-label">Gelen</div><pre id="ext-info-received"></pre>
+            </div>
+          </div>
         </div>
 
       </div>
@@ -255,6 +294,10 @@ class extPanel {
       this.stop();
       this.panel.remove();
     });
+    keepFromPage(this.panel.querySelector('.ext-info'), 'selectstart', 'mousedown', 'contextmenu', 'copy', 'keydown', 'keypress', 'keyup');
+    onClick('#ext-info-toggle', () => this.toggleInfo());
+    onClick('#ext-info-close', () => this.toggleInfo());
+    onClick('#ext-info-clear', () => this.clearPackets());
     onClick('#ext-fold', ({ currentTarget }) => {
       const isFolded = this.panel.classList.toggle('ext-folded');
       currentTarget.textContent = isFolded ? '+' : '\u2212';
@@ -394,6 +437,187 @@ class extPanel {
     }
   }
 
+  // Records the requests of the page and its iframes for the info window. Only reads them:
+  // every request goes out and every answer comes back unchanged.
+  watchNetwork() {
+    for (const doc of this.getDocuments()) {
+      const win = doc.defaultView;
+      const proto = win?.XMLHttpRequest?.prototype;
+      if (!proto || this.watchedNetworks.has(proto)) continue; // An iframe gets a new one with every page
+      this.watchedNetworks.add(proto);
+      this.watchXhr(proto, doc);
+      this.watchFetch(win, doc);
+      this.watchBeacon(win, doc);
+    }
+  }
+
+  watchXhr(proto, doc) {
+    const self = this;
+    const requests = new WeakMap();
+    const { open, send } = proto;
+    proto.open = function (...args) {
+      requests.set(this, { method: args[0], url: args[1] });
+      return open.apply(this, args);
+    };
+    proto.send = function (...args) {
+      const { method, url } = requests.get(this) ?? {};
+      const finish = self.addPacket(doc, method, url, self.describeBody(args[0]));
+      this.addEventListener('loadend', () => {
+        const isText = this.responseType === '' || this.responseType === 'text';
+        const answer = isText ? this.responseText
+          : this.responseType === 'json' ? JSON.stringify(this.response) : `[${this.responseType}]`;
+        finish(this.status || 'Hata', answer);
+      }, { once: true });
+      try {
+        return send.apply(this, args);
+      } catch (err) { // Synchronous requests throw instead of firing an event
+        finish('Hata', String(err));
+        throw err;
+      }
+    };
+  }
+
+  watchFetch(win, doc) {
+    const self = this;
+    const { fetch } = win;
+    if (!fetch) return;
+    win.fetch = function (...args) {
+      const [input, init] = args;
+      const isRequest = typeof input?.url === 'string';
+      const body = init?.body ?? (isRequest && input.body ? '[Request]' : null);
+      const finish = self.addPacket(doc, init?.method ?? (isRequest ? input.method : 'GET'),
+        isRequest ? input.url : input, self.describeBody(body));
+      const result = fetch.apply(this ?? win, args);
+      result.then(response => {
+        const type = response.headers.get('content-type') ?? '';
+        // Copying media or an endless stream would only cost memory
+        if (!/json|xml|text|urlencoded/.test(type) || type.includes('event-stream')) {
+          finish(response.status || response.type, type && `[${type}]`);
+          return;
+        }
+        return response.clone().text().then(text => finish(response.status, text));
+      }).catch(err => finish('Hata', String(err)));
+      return result;
+    };
+  }
+
+  watchBeacon(win, doc) {
+    const self = this;
+    const proto = win.Navigator.prototype;
+    const { sendBeacon } = proto;
+    if (!sendBeacon) return;
+    proto.sendBeacon = function (...args) {
+      const isQueued = sendBeacon.apply(this, args);
+      self.addPacket(doc, 'BEACON', args[0], self.describeBody(args[1]))(isQueued ? 'Kuyrukta' : 'Hata', '');
+      return isQueued;
+    };
+  }
+
+  // Objects may come from an iframe, where instanceof does not work
+  describeBody(body) {
+    if (body === undefined || body === null) return '';
+    if (typeof body === 'string') return body;
+    const type = Object.prototype.toString.call(body).slice(8, -1);
+    if (type === 'URLSearchParams') return body.toString();
+    if (type === 'FormData') return [...body].map(([key, value]) => `${key}=${typeof value === 'string' ? value : '[File]'}`).join('\n');
+    return `[${type}]`;
+  }
+
+  // Adds a request to the list and returns the function that records its answer
+  addPacket(doc, method, url, sent) {
+    if (!this.panel?.isConnected) return () => {}; // The panel was closed
+    const limit = text => (text.length > 20000 ? text.slice(0, 20000) + '\n[...]' : text);
+    let address = String(url);
+    try {
+      address = new URL(address, doc.baseURI).href;
+    } catch { /* Shown as it is, the page gets the error */ }
+    const startedAt = Date.now();
+    const packet = { sent: limit(sent), received: '', row: document.createElement('tr') };
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = address;
+    button.addEventListener('click', () => this.selectPacket(packet));
+    const cells = [new Date().toLocaleTimeString('tr'), String(method ?? 'GET').toUpperCase(), '...', '', button].map(content => {
+      const cell = document.createElement('td');
+      cell.append(content);
+      return cell;
+    });
+    packet.row.append(...cells);
+
+    this.packets.push(packet);
+    this.panel.querySelector('#ext-info-packets').prepend(packet.row);
+    if (this.packets.length > 200) this.packets.shift().row.remove();
+
+    return (result, received) => {
+      packet.received = limit(received ?? '');
+      cells[2].textContent = result;
+      cells[3].textContent = `${Date.now() - startedAt} ms`;
+      if (packet === this.selectedPacket) this.selectPacket(packet);
+    };
+  }
+
+  selectPacket(packet) {
+    this.selectedPacket?.row.classList.remove('ext-selected');
+    this.selectedPacket = packet;
+    packet?.row.classList.add('ext-selected');
+    this.panel.querySelector('#ext-info-detail').hidden = !packet;
+    this.panel.querySelector('#ext-info-sent').textContent = packet?.sent || '(boş)';
+    this.panel.querySelector('#ext-info-received').textContent = packet?.received || '(boş)';
+  }
+
+  clearPackets() {
+    this.packets.forEach(({ row }) => row.remove());
+    this.packets = [];
+    this.selectPacket(null);
+  }
+
+  toggleInfo() {
+    const info = this.panel.querySelector('.ext-info');
+    info.hidden = !info.hidden;
+    this.panel.querySelector('#ext-info-toggle').setAttribute('aria-expanded', String(!info.hidden));
+    this.updateInfo();
+  }
+
+  // Fills the table with the current state
+  updateInfo() {
+    if (this.panel.querySelector('.ext-info').hidden) return;
+    const { video, minimum } = this;
+    const isScorm = this.isScormPage();
+    const isPlayer = this.isPlayerPage();
+    const timeLeft = this.getTimeLeft();
+    const rows = {
+      'Sayfa türü': this.isExamPage() ? 'Sınav' : isScorm ? 'SCORM oynatıcı' : isPlayer ? 'AICC oynatıcı' : 'Eğitim sayfası',
+      'Eğitim': this.getCourseName(),
+      'Mod': this.$mode.querySelector(':checked + span').textContent,
+      'Durum': this.status.textContent,
+      'Video': video ? `${this.formatTime(video.currentTime)} / ${video.duration > 0 ? this.formatTime(video.duration) : '?'}, ${video.playbackRate}x, ${video.paused ? 'duraklatıldı' : 'oynuyor'}` : 'yok',
+    };
+    if (isScorm) {
+      rows['Slayt'] = this.getSlideId() || '?';
+      rows['İleri düğmesi'] = this.findNextButton() ? 'açık' : 'kilitli ya da yok';
+    }
+    if (isScorm || isPlayer) {
+      rows['Mecburi süre'] = !minimum ? 'bulunamadı' : minimum.total ? this.formatTime(minimum.total / 1000) : 'yok';
+      if (minimum?.total) rows['Kalan süre'] = `${this.formatTime(timeLeft)} (ek bekleme dahil)`;
+    }
+
+    const body = this.panel.querySelector('#ext-info-state tbody');
+    const names = Object.keys(rows);
+    if (names.join() !== [...body.rows].map(row => row.cells[0].textContent).join()) {
+      body.replaceChildren(...names.map(name => {
+        const row = document.createElement('tr');
+        const heading = document.createElement('th');
+        heading.textContent = name;
+        row.append(heading, document.createElement('td'));
+        return row;
+      }));
+    }
+    Object.values(rows).forEach((value, i) => {
+      const cell = body.rows[i].cells[1];
+      if (cell.textContent !== value) cell.textContent = value; // Keeps a text selection alive
+    });
+  }
+
   // Chrome slows the timers of a background page down to one per minute, but not those of a worker
   startTimerWorker() {
     try {
@@ -415,12 +639,17 @@ class extPanel {
     let checkedAt = 0;
     while (this.panel.isConnected) {
       this.watchFrameClocks();
+      this.watchNetwork();
+      if (!document.hidden) this.updateInfo();
       if (document.hidden) this.runPendingFrames();
       this.updateMinimumTime();
       if (Date.now() - checkedAt >= 2000) {
         checkedAt = Date.now();
+        this.minimum ??= this.readMinimumTime(); // The course page may not have been ready yet
         this.resumeHiddenSlide();
+        this.continueSession();
         this.keepPlaying();
+        this.checkStall();
         this.updateQuestionAlert();
       }
       await this.delay(document.hidden && this.isScormPage() ? 50 : 500);
@@ -432,6 +661,15 @@ class extPanel {
   visibilityListener = async () => {
     await this.delay(100); // The slide pauses itself first
     this.resumeHiddenSlide();
+  }
+
+  // After a while without interaction the LMS asks whether to go on, and closes the course
+  // window a minute later. Not answered after STOP: then nobody is watching.
+  continueSession() {
+    const dialog = document.querySelector('#EEPtimeoutBackGround');
+    if (this.isStopped || !dialog || !this.isShown(dialog)) return;
+    console.log('[SESSION] continued');
+    dialog.querySelector('#EEPgotoLastLocationBtn')?.click();
   }
 
   // Storyline pauses the slide when the window goes to the background. Its own "shown" event
@@ -739,6 +977,28 @@ class extPanel {
     }
     if (this.isScormPage()) this.resumeScorm();
     else this.requestPlay();
+  }
+
+  // A video that is not paused may still stand still when its download hangs. Seeking makes the
+  // browser ask for that part again. A slow download that still goes on is left alone.
+  checkStall() {
+    const { video, stall } = this;
+    const isWaiting = video && !video.paused && !video.ended;
+    const { length } = video?.buffered ?? [];
+    const loaded = length ? video.buffered.end(length - 1) : 0;
+    if (!isWaiting || video !== stall?.video || video.currentTime !== stall.time || loaded !== stall.loaded) {
+      const tries = isWaiting && video === stall?.video && video.currentTime <= stall.start ? stall.tries : 0;
+      this.stall = { video, time: video?.currentTime, loaded, since: Date.now(), tries, start: tries ? stall.start : video?.currentTime };
+      return;
+    }
+    if (Date.now() - stall.since < 8000) return;
+    stall.tries++;
+    stall.since = Date.now();
+    console.log(`[VIDEO] stalled at ${stall.time}, attempt ${stall.tries}, readyState ${video.readyState}, networkState ${video.networkState}`);
+    this.setStatus('Video stalled, trying again', 'error');
+    // Asking for the same place again may not be enough: go back a little further each time
+    video.currentTime = Math.max(0, stall.start - Math.min(stall.tries - 1, 3) * 3);
+    this.requestPlay();
   }
 
   // The slide may have paused the video to show a button or a question
@@ -1067,10 +1327,25 @@ class extPanel {
     const total = parse(cleanText(row.querySelector('.min-time-text')?.textContent));
     if (this.readRow(row).isCompleted) return { total, left: 0 };
 
-    // A part that was already started shows "... min. 17 dakika daha süre geçirmen gerekiyor"
-    const match = row.matches('.selected') && cleanText(page.body.textContent).match(/min\.? ((?:\d+ sa\S* ?)?(?:\d+ d\S+)?) ?daha süre/i);
-    const left = match ? parse(match[1]) : total;
+    // A part that was already started shows "... min. 17 dakika daha süre geçirmen gerekiyor",
+    // and no longer shows it once the time is over
+    const isSelected = row.matches('.selected');
+    const match = isSelected && cleanText(page.body.textContent).match(/min\.? ((?:\d+ sa\S* ?)?(?:\d+ d\S+)?) ?daha süre/i);
+    const isStarted = /clock_loader/.test(row.querySelector('.unit-info-right-block')?.textContent);
+    const left = match ? parse(match[1]) : isSelected && isStarted ? 0 : total;
     return { total: Math.max(total, left), left };
+  }
+
+  // Logs why the minimum time could not be read
+  reportMinimumTime() {
+    if (!this.isScormPage() && !this.isPlayerPage()) return;
+    const page = this.getCoursePage();
+    console.warn('[MINIMUM] not found ' + JSON.stringify({
+      hasOpener: window.opener !== null,
+      isReadable: page !== null,
+      title: cleanText(document.title),
+      parts: [...(page?.querySelectorAll('.unit-info-title') ?? [])].map(e => cleanText(e.textContent)),
+    }, null, 1));
   }
 
   // Shows how much of the minimum time has passed. The LMS counts it while the player is open.
@@ -1451,6 +1726,7 @@ class extPanel {
 
   async run() {
     const isActive = this.newSession();
+    this.isStopped = false;
     if (this.isExamPage()) {
       this.setStatus('Question page');
       return;
@@ -1647,6 +1923,7 @@ class extPanel {
 
   stop() {
     this.newSession(); // Cancels everything in progress
+    this.isStopped = true;
     clearInterval(this.intervalId);
 
     const video = this.video ?? this.findVideo();
@@ -1657,5 +1934,6 @@ class extPanel {
 
 }
 
+console.log("Nebuchadnezzar started.");
 const panel = new extPanel();
 })();

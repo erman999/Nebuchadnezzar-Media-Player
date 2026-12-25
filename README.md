@@ -71,6 +71,7 @@ Kurulum paketi, eklenti ya da kütüphane yoktur. Tek bir JavaScript dosyasını
 |---|---|
 | **Üç çalışma modu** | Normal, Auto ve SeekPlan. Mod, video oynarken de değiştirilebilir. |
 | **Arka planda çalışma** | Pencere küçültülse ya da arkada kalsa bile video ve slaytlar ilerler. |
+| **Oturumu açık tutar** | SCORM oynatıcıdaki hareketsizlik uyarısında "Kaldığın Yerden Devam Et"e basar. STOP'tan sonra basmaz. |
 | **Mecburi süre takibi** | Süreyi eğitim sayfasından okur, ikinci bir çubukta gösterir ve dolmadan eğitimi kapatmaz. |
 | **Slaytlarda gezinme** | Menü başlıklarını, "Başla", "Devam" ve "İleri" düğmelerini sırayla tıklar. |
 | **Soru uyarısı** | Soru gelince durur, "Soruyu Al" düğmesi yanıp söner. |
@@ -129,6 +130,7 @@ Modu değiştirdiğinizde oynayan videoya hemen uygulanır. Kısa videolar ve sl
 | **Data** | Alınan sorunun yazıldığı alan |
 | **Soruyu Al / Kopyala** | Soruyu Data alanına yazar, panoya kopyalar |
 | **START / STOP** | Başlatır, durdurur |
+| **i** | Bilgi penceresini açar: güncel durum tablosu ve sayfanın ağ istekleri |
 | **− / ×** | Paneli küçültür, kapatır |
 
 Paneli başlığından tutup istediğiniz yere taşıyabilirsiniz.
@@ -239,7 +241,9 @@ flowchart TD
 - **İç içe sayfalar:** SCORM içeriği iç içe `iframe`'lerde çalışır. Program erişebildiği bütün iç sayfaları tarar.
 - **Slaydın tamamlanması:** "İleri" düğmesinin kilidi açılınca ya da menüdeki işaretler gelince slayt tamamlanmış sayılır.
 - **Atlamanın kabul edilmemesi:** Slayt atlamayı kabul etmezse o slaydın videosu baştan ve atlamadan oynatılır.
+- **Takılan video:** Oynadığı halde 8 saniye ilerlemeyen ve inmeyen video o noktadan, düzelmezse biraz geriden yeniden yüklenir.
 - **Yalıtılmış görünüm:** Panel, sayfanın stillerinden etkilenmez.
+- **Paket izleyici:** Snippet çalıştıktan sonraki `fetch`, `XMLHttpRequest` ve `sendBeacon` isteklerini gösterir, son 200 tanesini bellekte tutar. Salt okunurdur, istekleri değiştirmez. Form gönderimleri ve WebSocket görünmez. İçerikte oturum bilgisi olabilir, paylaşmadan önce kontrol edin.
 - **Gizlilik:** Program hiçbir sunucuya veri göndermez, bir şey kaydetmez.
 
 </details>
@@ -250,7 +254,7 @@ flowchart TD
 
 - Soruları yanıtlamaz, sınav başlatmaz.
 - LMS'in süre kontrolünü aşmaz.
-- LMS'in hareketsizlik uyarısına yanıt vermez. Uzun beklemelerde arada pencereye bakın.
+- Hareketsizlik uyarısına yalnızca SCORM oynatıcıda yanıt verir.
 - Düğmeleri Türkçe yazılarından tanır. Başka dildeki eğitimlerde elle ilerletmeniz gerekebilir.
 - Belirli bir LMS'in sayfa yapısına göre yazılmıştır. Yapısı farklı platformlarda çalışmayabilir, LMS arayüzü değişirse güncelleme gerekebilir.
 
